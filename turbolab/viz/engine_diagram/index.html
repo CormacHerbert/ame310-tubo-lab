@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Turbocharged engine diagram</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; }
+  #wrap { position: relative; width: 100%; user-select: none; }
+  svg { display: block; width: 100%; height: auto; border-radius: 14px; }
+  .pipe-wall { fill: none; stroke-linecap: round; stroke-linejoin: round; transition: stroke 0.8s ease; }
+  .pipe-core { fill: none; stroke: #07071c; stroke-linecap: round; stroke-linejoin: round; }
+  .hit { cursor: pointer; }
+  .hit .hl { opacity: 0; transition: opacity 0.2s; }
+  .hit:hover .hl { opacity: 0.55; }
+  .hit.sel .hl { opacity: 1; }
+  .lbl { font-size: 12px; letter-spacing: 1.6px; fill: #a9a6c9; font-weight: 600; pointer-events: none; }
+  .lbl-sm { font-size: 10px; letter-spacing: 1px; fill: #8c89b3; pointer-events: none; }
+  .stn text { font-size: 13px; font-weight: 800; fill: #05050f; pointer-events: none; }
+  .tr { transition: fill 0.8s ease, stroke 0.8s ease, opacity 0.6s ease; }
+  #card { position: absolute; display: none; min-width: 260px; max-width: 360px; padding: 12px 14px 10px;
+    background: rgba(12, 10, 40, 0.96); border: 1px solid rgba(155, 92, 255, 0.65); border-radius: 12px;
+    color: #ecebf8; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6), 0 0 24px rgba(255, 62, 154, 0.18);
+    font-size: 13px; line-height: 1.35; z-index: 5; }
+  #card h3 { margin: 0 22px 2px 0; font-size: 15px; color: #ffd23f; }
+  #card .sub { color: #a9a6c9; font-size: 11.5px; margin-bottom: 8px; }
+  #card table { border-collapse: collapse; width: 100%; margin-bottom: 6px; }
+  #card td { padding: 2px 0; border-bottom: 1px solid rgba(155, 92, 255, 0.14); }
+  #card td:last-child { text-align: right; font-variant-numeric: tabular-nums; color: #fff; }
+  #card .eq { font-family: "Cambria Math", "STIX Two Math", Cambria, Georgia, serif; font-size: 13.5px;
+    background: rgba(108, 43, 217, 0.18); border-left: 3px solid #ff8c1a; padding: 3px 8px; margin: 3px 0;
+    border-radius: 4px; color: #fff; }
+  #card .note { margin-top: 6px; color: #d9d6f2; font-size: 12.5px; }
+  #card .x { position: absolute; right: 10px; top: 6px; cursor: pointer; color: #a9a6c9; font-size: 18px; }
+  #card .x:hover { color: #ff3e9a; }
+  #tip { position: absolute; display: none; pointer-events: none; padding: 3px 8px; font-size: 12px;
+    background: rgba(12, 10, 40, 0.92); color: #ffd23f; border: 1px solid rgba(255, 140, 26, 0.6);
+    border-radius: 6px; white-space: nowrap; z-index: 6; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <svg id="svg" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" aria-label="Turbocharged engine diagram"></svg>
+  <div id="card"></div>
+  <div id="tip"></div>
+</div>
+<script>
+"use strict";
+// ======================================================================================
+// Streamlit component protocol (no build step, no external libraries)
+// ======================================================================================
+function sendToStreamlit(type, data) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+}
+function setFrameHeight() {
+  const h = Math.ceil(document.getElementById("wrap").getBoundingClientRect().height);
+  if (h > 0 && h !== setFrameHeight.last) { setFrameHeight.last = h; sendToStreamlit("streamlit:setFrameHeight", { height: h }); }
+}
+let clickCounter = 0;
+function sendSelection(id) {
+  clickCounter += 1;
+  sendToStreamlit("streamlit:setComponentValue", { value: { selected: id, n: clickCounter }, dataType: "json" });
+}
+
+// ======================================================================================
+// helpers
+// ======================================================================================
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const svg = document.getElementById("svg");
+const T_MIN = 200, T_MAX = 1300;
+const STOPS = [[0.00, [11, 30, 107]], [0.22, [46, 42, 158]], [0.42, [122, 45, 196]],
+               [0.60, [255, 62, 154]], [0.80, [255, 140, 26]], [1.00, [255, 210, 63]]];
+function tFrac(T) { T = Math.min(Math.max(T, T_MIN), T_MAX); return Math.log(T / T_MIN) / Math.log(T_MAX / T_MIN); }
+function tRGB(T) {
+  const x = tFrac(T);
+  for (let i = 0; i < STOPS.length - 1; i++) {
+    const [p0, c0] = STOPS[i], [p1, c1] = STOPS[i + 1];
+    if (x <= p1) { const f = (x - p0) / (p1 - p0); return [0, 1, 2].map(k => Math.round(c0[k] + f * (c1[k] - c0[k]))); }
+  }
+  return STOPS[STOPS.length - 1][1];
+}
+function tCol(T, a) { const c = tRGB(T); return a === undefined ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+function lerp(a, b, f) { return a + (b - a) * f; }
+
+// ======================================================================================
+// geometry (viewBox 1280 x 720, top view, nose to the left)
+// ======================================================================================
+const TOP_CX = [215, 345, 475];   // cylinders 1, 3, 5 (right bank)
+const BOT_CX = [260, 390, 520];   // cylinders 2, 4, 6 (left bank)
+const CYL = { 1: [215, "top"], 3: [345, "top"], 5: [475, "top"], 2: [260, "bot"], 4: [390, "bot"], 6: [520, "bot"] };
+const FIRING_INDEX = { 1: 0, 4: 1, 5: 2, 2: 3, 3: 4, 6: 5 };   // firing order 1-4-5-2-3-6
+const C = { x: 860, y: 300 };   // compressor wheel centre
+const T = { x: 860, y: 520 };   // turbine wheel centre
+
+function spiral(cx, cy, th0, th1, r0, r1, step) {
+  const pts = [];
+  const n = Math.max(2, Math.ceil(Math.abs(th1 - th0) / step));
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, th = (th0 + f * (th1 - th0)) * Math.PI / 180, r = r0 + f * (r1 - r0);
+    pts.push([cx + r * Math.cos(th), cy + r * Math.sin(th)]);
+  }
+  return pts;
+}
+function polyD(pts) { return "M" + pts.map(p => p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" L"); }
+
+// flow segments: id -> [path d, width]. Physics (mass flow, density, temperatures) comes from Python.
+const SEG = {};
+SEG.inlet = ["M1270 300 L880 300", 16];
+SEG.comp = [polyD(spiral(C.x, C.y, 240, -90, 20, 58, 6)), 10];
+SEG.c2 = ["M860 242 L834 242 Q818 242 818 226 L818 155", 14];
+SEG.ic = ["M818 155 L818 100 L638 100", 14];
+SEG.plen_a = ["M638 100 L455 100", 14];
+SEG.plen_b = ["M455 100 L325 100", 14];
+SEG.plen_c = ["M325 100 L195 100", 14];
+SEG.plen_d = ["M195 100 L145 100 Q130 100 130 115", 14];
+SEG.cross = ["M130 115 L130 605", 12];
+SEG.bplen_a = ["M130 605 Q130 620 145 620 L240 620", 12];
+SEG.bplen_b = ["M240 620 L370 620", 12];
+SEG.bplen_c = ["M370 620 L500 620", 12];
+[[1, 195, 100, 150], [3, 325, 100, 150], [5, 455, 100, 150], [2, 240, 620, 570], [4, 370, 620, 570], [6, 500, 620, 570]]
+  .forEach(([n, x, y0, y1]) => { SEG["run" + n] = [`M${x} ${y0} L${x} ${y1}`, 8]; });
+[[1, 235, 150, 128], [3, 365, 150, 128], [5, 495, 150, 128], [2, 280, 570, 592], [4, 410, 570, 592], [6, 540, 570, 592]]
+  .forEach(([n, x, y0, y1]) => { SEG["stub" + n] = [`M${x} ${y0} L${x} ${y1}`, 8]; });
+SEG.coll_t1 = ["M235 128 L365 128", 10];
+SEG.coll_t2 = ["M365 128 L495 128", 11];
+SEG.coll_t3 = ["M495 128 L600 128 Q615 128 615 143 L615 560 Q615 578 633 578 L650 578", 12];
+SEG.coll_b1 = ["M280 592 L410 592", 10];
+SEG.coll_b2 = ["M410 592 L540 592", 11];
+SEG.coll_b3 = ["M540 592 L632 592 Q650 592 650 578", 12];
+SEG.j4 = ["M650 578 L700 578", 14];
+SEG.turb = [polyD([[700, 578]].concat(spiral(T.x, T.y, 90, -240, 58, 20, 6))), 12];
+SEG.t_out = ["M876 520 L995 520 Q1010 520 1010 535 L1010 655", 14];
+SEG.wg = ["M700 578 L700 640 Q700 655 715 655 L1010 655", 12];
+SEG.tail = ["M1010 655 L1270 655", 16];
+SEG.leak = ["M650 578 L638 600 L612 628", 6];
+for (let i = 0; i < 5; i++) { const x = 668 + 32 * i; SEG["ram" + i] = [`M${x} 8 L${x} 228`, 10]; }
+
+// ======================================================================================
+// static scene
+// ======================================================================================
+const defs = el("defs", {}, svg);
+defs.innerHTML = `
+  <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#070720"/><stop offset="0.55" stop-color="#0b0b2b"/><stop offset="1" stop-color="#120a2e"/>
+  </linearGradient>
+  <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0 L0 0 0 40" fill="none" stroke="rgba(155,92,255,0.07)" stroke-width="1"/>
+  </pattern>
+  <radialGradient id="hotGlow"><stop offset="0" stop-color="#ff8c1a" stop-opacity="0.55"/><stop offset="0.5" stop-color="#ff3e9a" stop-opacity="0.18"/><stop offset="1" stop-color="#ff3e9a" stop-opacity="0"/></radialGradient>
+  <radialGradient id="coldGlow"><stop offset="0" stop-color="#4cc9f0" stop-opacity="0.35"/><stop offset="1" stop-color="#2e2a9e" stop-opacity="0"/></radialGradient>
+  <radialGradient id="fireGlow"><stop offset="0" stop-color="#fff3b0" stop-opacity="1"/><stop offset="0.35" stop-color="#ffd23f" stop-opacity="0.9"/><stop offset="0.7" stop-color="#ff8c1a" stop-opacity="0.5"/><stop offset="1" stop-color="#ff3e9a" stop-opacity="0"/></radialGradient>
+  <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34346a"/><stop offset="0.5" stop-color="#22224d"/><stop offset="1" stop-color="#17173a"/></linearGradient>
+  <linearGradient id="metalV" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2a2a5c"/><stop offset="0.5" stop-color="#3a3a74"/><stop offset="1" stop-color="#2a2a5c"/></linearGradient>
+  <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
+`;
+el("rect", { x: 0, y: 0, width: 1280, height: 720, fill: "url(#bgGrad)" }, svg);
+el("rect", { x: 0, y: 0, width: 1280, height: 720, fill: "url(#grid)" }, svg);
+const glowHot = el("ellipse", { cx: 760, cy: 560, rx: 330, ry: 190, fill: "url(#hotGlow)", opacity: 0.6, class: "tr" }, svg);
+const glowCold = el("ellipse", { cx: 1130, cy: 300, rx: 220, ry: 140, fill: "url(#coldGlow)", opacity: 0.4, class: "tr" }, svg);
+
+const L = {};   // layers
+["pipes", "parts", "particles", "fire", "labels", "stations", "fx"].forEach(n => { L[n] = el("g", { id: "layer-" + n }, svg); });
+
+// ---- pipes (wall + dark core); particles ride on top -----------------------------------
+const PIPE = {};
+for (const id in SEG) {
+  const [d, w] = SEG[id];
+  if (id.startsWith("ram") || id === "comp" || id === "turb" || id === "leak") continue;
+  const wall = el("path", { d: d, class: "pipe-wall", "stroke-width": w + 5, stroke: "#3a3470" }, L.pipes);
+  el("path", { d: d, class: "pipe-core", "stroke-width": Math.max(2, w - 3) }, L.pipes);
+  PIPE[id] = wall;
+}
+// straight duct from the exhaust junction (station 4) into the turbine volute; its end is hidden
+// under the turbine housing, which is drawn on a higher layer
+const TURB_DUCT = "M700 578 L850 578";
+const turbDuct = el("path", { d: TURB_DUCT, class: "pipe-wall", "stroke-width": 17, stroke: "#3a3470" }, L.pipes);
+const turbDuctCore = el("path", { d: TURB_DUCT, class: "pipe-core", "stroke-width": 9 }, L.pipes);
+
+// ---- hit-area helper ----------------------------------------------------------------------
+const HITS = {};
+function hitGroup(id, parent) {
+  const g = el("g", { class: "hit", "data-id": id }, parent || L.parts);
+  HITS[id] = g;
+  g.addEventListener("click", ev => { ev.stopPropagation(); select(id, true); });
+  g.addEventListener("mousemove", ev => showTip(id, ev));
+  g.addEventListener("mouseleave", hideTip);
+  return g;
+}
+
+// ---- propeller -------------------------------------------------------------------------------
+const gProp = hitGroup("propeller");
+el("rect", { x: 40, y: 140, width: 80, height: 440, fill: "transparent" }, gProp);
+el("rect", { class: "hl", x: 44, y: 146, width: 72, height: 428, rx: 14, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gProp);
+const propDisc = el("ellipse", { cx: 80, cy: 360, rx: 7, ry: 212, fill: "rgba(200,190,255,0.07)", stroke: "rgba(200,190,255,0.12)" }, gProp);
+el("line", { x1: 95, y1: 360, x2: 160, y2: 360, stroke: "#565690", "stroke-width": 9, "stroke-linecap": "round" }, gProp);
+const propBlade = el("g", {}, gProp);
+el("path", { d: "M80 360 C 70 300 72 220 78 152 Q80 146 84 152 C 90 220 92 300 82 360 Z", fill: "#c9c6e8" }, propBlade);
+el("path", { d: "M80 360 C 70 420 72 500 78 568 Q80 574 84 568 C 90 500 92 420 82 360 Z", fill: "#c9c6e8" }, propBlade);
+el("path", { d: "M36 360 Q40 326 98 330 L98 390 Q40 394 36 360 Z", fill: "url(#metal)", stroke: "#8a86c6", "stroke-width": 1.5 }, gProp);
+el("text", { x: 58, y: 606, class: "lbl" }, L.labels).textContent = "PROPELLER";
+
+// ---- engine (crankcase + six cylinders) --------------------------------------------------------
+const gEng = hitGroup("engine");
+el("rect", { class: "hl", x: 146, y: 142, width: 438, height: 436, rx: 16, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gEng);
+const CYLS = {};
+for (const n in CYL) {
+  const [cx, bank] = CYL[n];
+  const top = bank === "top";
+  const g = el("g", {}, gEng);
+  const by0 = top ? 205 : 395, by1 = top ? 325 : 515;          // barrel
+  el("rect", { x: cx - 38, y: by0, width: 76, height: by1 - by0, rx: 6, fill: "url(#metalV)", stroke: "#4a4a86" }, g);
+  for (let y = by0 + 6; y < by1 - 2; y += 9) el("line", { x1: cx - 47, y1: y, x2: cx + 47, y2: y, stroke: "#3b3b72", "stroke-width": 3, "stroke-linecap": "round" }, g);
+  el("rect", { x: cx - 26, y: by0 + 6, width: 52, height: by1 - by0 - 12, rx: 3, fill: "#090920", stroke: "#2c2c60" }, g);   // bore window
+  const piston = el("g", {}, g);
+  el("rect", { x: cx - 24, y: -14, width: 48, height: 28, rx: 4, fill: "#9a98c4", stroke: "#dcdaf5", "stroke-width": 1 }, piston);
+  el("line", { x1: cx - 22, y1: -8, x2: cx + 22, y2: -8, stroke: "#5c5a8a", "stroke-width": 2 }, piston);
+  el("line", { x1: cx - 22, y1: -3, x2: cx + 22, y2: -3, stroke: "#5c5a8a", "stroke-width": 2 }, piston);
+  const rod = el("line", { x1: cx, y1: 0, x2: cx, y2: 0, stroke: "#7f7db0", "stroke-width": 7, "stroke-linecap": "round" }, g);
+  const hy = top ? 150 : 515;
+  const head = el("rect", { x: cx - 44, y: hy, width: 88, height: 55, rx: 11, fill: "#2a2a58", stroke: "#56569a", "stroke-width": 1.5, class: "tr" }, g);
+  const fire = el("circle", { cx: cx, cy: top ? 196 : 524, r: 30, fill: "url(#fireGlow)", opacity: 0 }, L.fire);
+  el("circle", { cx: cx, cy: top ? 166 : 554, r: 5, fill: "#d9d6f2", opacity: 0.8 }, g);  // spark plug
+  el("text", { x: cx, y: top ? 186 : 545, "text-anchor": "middle", class: "lbl-sm" }, L.labels).textContent = "CYL " + n;
+  CYLS[n] = { cx, top, piston, rod, head, fire, by0, by1 };
+}
+el("rect", { x: 150, y: 325, width: 450, height: 70, rx: 18, fill: "url(#metal)", stroke: "#5a5aa0", "stroke-width": 1.5 }, gEng);
+el("line", { x1: 160, y1: 360, x2: 590, y2: 360, stroke: "#4c4c88", "stroke-width": 3, "stroke-dasharray": "2 10" }, gEng);
+el("rect", { x: 600, y: 335, width: 34, height: 50, rx: 8, fill: "#22224d", stroke: "#5a5aa0" }, gEng);   // accessory case
+el("text", { x: 375, y: 366, "text-anchor": "middle", class: "lbl" }, L.labels).textContent = "FLAT-SIX · 541.5 in³";
+
+// ---- intake manifold and exhaust manifold hit areas (wide transparent strokes) -----------
+const gIntake = hitGroup("intake", L.pipes);
+["plen_a", "plen_b", "plen_c", "plen_d", "cross", "bplen_a", "bplen_b", "bplen_c"].forEach(id => {
+  el("path", { d: SEG[id][0], fill: "none", stroke: "transparent", "stroke-width": 24 }, gIntake);
+  el("path", { d: SEG[id][0], class: "hl", fill: "none", stroke: "#ffd23f", "stroke-width": 22, "stroke-opacity": 0.25 }, gIntake);
+});
+const gExh = hitGroup("exhaust", L.pipes);
+["coll_t1", "coll_t2", "coll_t3", "coll_b1", "coll_b2", "coll_b3", "j4"].forEach(id => {
+  el("path", { d: SEG[id][0], fill: "none", stroke: "transparent", "stroke-width": 22 }, gExh);
+  el("path", { d: SEG[id][0], class: "hl", fill: "none", stroke: "#ffd23f", "stroke-width": 20, "stroke-opacity": 0.25 }, gExh);
+});
+el("text", { x: 300, y: 86, class: "lbl" }, L.labels).textContent = "INTAKE MANIFOLD";
+el("text", { x: 150, y: 650, class: "lbl-sm" }, L.labels).textContent = "INTAKE (LEFT BANK)";
+el("text", { x: 438, y: 584, class: "lbl-sm" }, L.labels).textContent = "EXHAUST";
+
+// ---- intercooler -------------------------------------------------------------------------------
+// ram-air duct (scoop above the core, outlet below it): the cooling air is drawn as a contained stream
+const ramDuct = el("rect", { x: 652, y: 4, width: 152, height: 222, rx: 12, fill: "rgba(76,201,240,0.045)",
+                             stroke: "rgba(76,201,240,0.28)", "stroke-width": 1.5, "stroke-dasharray": "5 4" }, L.pipes);
+const gIC = hitGroup("intercooler");
+el("rect", { class: "hl", x: 618, y: 46, width: 222, height: 118, rx: 10, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gIC);
+const icCore = el("rect", { x: 650, y: 58, width: 156, height: 94, rx: 3, fill: "#1a1a45", stroke: "#6a66b8", "stroke-width": 1.5, class: "tr" }, gIC);
+const icFins = el("g", { opacity: 0.55 }, gIC);
+for (let x = 654; x < 806; x += 6) el("line", { x1: x, y1: 60, x2: x, y2: 150, stroke: "#4b4790", "stroke-width": 1.2 }, icFins);
+for (let y = 66; y < 152; y += 12) el("line", { x1: 650, y1: y, x2: 806, y2: y, stroke: "#5e5aa8", "stroke-width": 2 }, icFins);
+const icHdrR = el("rect", { x: 806, y: 54, width: 24, height: 102, rx: 5, fill: "#2b2b60", stroke: "#7a76c8", class: "tr" }, gIC);
+const icHdrL = el("rect", { x: 626, y: 54, width: 24, height: 102, rx: 5, fill: "#2b2b60", stroke: "#7a76c8", class: "tr" }, gIC);
+const icOff = el("g", { opacity: 0 }, gIC);
+el("line", { x1: 650, y1: 58, x2: 806, y2: 152, stroke: "#ff4d6d", "stroke-width": 3 }, icOff);
+el("line", { x1: 806, y1: 58, x2: 650, y2: 152, stroke: "#ff4d6d", "stroke-width": 3 }, icOff);
+el("text", { x: 728, y: 110, "text-anchor": "middle", class: "lbl", style: "fill:#ff4d6d" }, icOff).textContent = "BYPASSED";
+el("text", { x: 846, y: 92, class: "lbl" }, L.labels).textContent = "INTERCOOLER";
+el("text", { x: 846, y: 108, class: "lbl-sm" }, L.labels).textContent = "air-to-air, ram-air cooled";
+el("text", { x: 846, y: 22, class: "lbl-sm" }, L.labels).textContent = "RAM AIR ↓";
+
+// ---- compressor ----------------------------------------------------------------------------------
+const gComp = hitGroup("compressor");
+el("circle", { class: "hl", cx: C.x, cy: C.y, r: 70, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gComp);
+const compHousing = el("circle", { cx: C.x, cy: C.y, r: 62, fill: "#1d1d4a", stroke: "#7a76c8", "stroke-width": 2, class: "tr" }, gComp);
+el("path", { d: polyD(spiral(C.x, C.y, 240, -90, 28, 61, 5)), fill: "none", stroke: "rgba(255,255,255,0.18)", "stroke-width": 2 }, gComp);
+el("circle", { cx: C.x, cy: C.y, r: 24, fill: "#101030", stroke: "#8f8bd8", "stroke-width": 1.5 }, gComp);
+const compWheel = el("g", {}, gComp);
+for (let i = 0; i < 7; i++) {
+  const a = i * 360 / 7;
+  el("path", { d: `M${C.x} ${C.y} Q ${C.x + 12} ${C.y - 6} ${C.x + 21} ${C.y - 12}`, stroke: "#d3d0f5", "stroke-width": 2.6, fill: "none",
+               transform: `rotate(${a} ${C.x} ${C.y})`, "stroke-linecap": "round" }, compWheel);
+}
+el("circle", { cx: C.x, cy: C.y, r: 4, fill: "#ffd23f" }, gComp);
+el("text", { x: 935, y: 248, class: "lbl" }, L.labels).textContent = "COMPRESSOR";
+el("path", { d: "M1272 284 L1222 288 L1222 312 L1272 316 Z", fill: "#232352", stroke: "#7a76c8" }, L.parts);
+el("text", { x: 1112, y: 274, class: "lbl-sm" }, L.labels).textContent = "INDUCTION AIR INLET";
+const gInlet = hitGroup("inlet");
+el("rect", { x: 1060, y: 280, width: 215, height: 40, fill: "transparent" }, gInlet);
+el("rect", { class: "hl", x: 1060, y: 282, width: 214, height: 36, rx: 8, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gInlet);
+
+// ---- shaft and bearing housing -----------------------------------------------------------------
+const gShaft = hitGroup("shaft");
+el("rect", { x: 836, y: 356, width: 48, height: 108, fill: "transparent" }, gShaft);
+el("rect", { class: "hl", x: 830, y: 360, width: 60, height: 100, rx: 8, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gShaft);
+el("line", { x1: C.x, y1: C.y + 60, x2: T.x, y2: T.y - 60, stroke: "#5f5c9c", "stroke-width": 12 }, gShaft);
+const shaftDash = el("line", { x1: C.x, y1: C.y + 60, x2: T.x, y2: T.y - 60, stroke: "#c9c6e8", "stroke-width": 12, "stroke-dasharray": "4 10" }, gShaft);
+el("rect", { x: 838, y: 392, width: 44, height: 36, rx: 6, fill: "url(#metal)", stroke: "#7a76c8" }, gShaft);
+el("text", { x: 893, y: 408, class: "lbl-sm" }, L.labels).textContent = "SHAFT · BEARINGS";
+el("text", { x: 893, y: 422, class: "lbl-sm" }, L.labels).textContent = "η_m";
+
+// ---- turbine -----------------------------------------------------------------------------------
+const gTurb = hitGroup("turbine");
+el("circle", { class: "hl", cx: T.x, cy: T.y, r: 70, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gTurb);
+const turbGlow = el("circle", { cx: T.x, cy: T.y, r: 78, fill: "url(#hotGlow)", opacity: 0.5, class: "tr" }, gTurb);
+const turbHousing = el("circle", { cx: T.x, cy: T.y, r: 62, fill: "#3a1b3a", stroke: "#ff8c1a", "stroke-width": 2, class: "tr" }, gTurb);
+el("path", { d: polyD(spiral(T.x, T.y, 90, -240, 61, 28, 5)), fill: "none", stroke: "rgba(255,255,255,0.18)", "stroke-width": 2 }, gTurb);
+el("circle", { cx: T.x, cy: T.y, r: 24, fill: "#1a0c20", stroke: "#ff9a4a", "stroke-width": 1.5 }, gTurb);
+const turbWheel = el("g", {}, gTurb);
+for (let i = 0; i < 9; i++) {
+  const a = i * 40;
+  el("path", { d: `M${T.x} ${T.y} Q ${T.x + 10} ${T.y + 7} ${T.x + 21} ${T.y + 10}`, stroke: "#ffd9b0", "stroke-width": 2.4, fill: "none",
+               transform: `rotate(${a} ${T.x} ${T.y})`, "stroke-linecap": "round" }, turbWheel);
+}
+el("circle", { cx: T.x, cy: T.y, r: 4, fill: "#ffd23f" }, gTurb);
+const turbAlarm = el("circle", { cx: T.x, cy: T.y, r: 66, fill: "none", stroke: "#ff4d6d", "stroke-width": 4, opacity: 0 }, gTurb);
+el("text", { x: 885, y: 610, class: "lbl" }, L.labels).textContent = "TURBINE";
+
+// ---- wastegate (butterfly valve) -----------------------------------------------------------------
+const gWG = hitGroup("wastegate");
+const WG = { x: 790, y: 655 };
+el("rect", { x: 755, y: 618, width: 70, height: 60, fill: "transparent" }, gWG);
+el("rect", { class: "hl", x: 752, y: 614, width: 76, height: 66, rx: 8, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gWG);
+el("rect", { x: WG.x - 14, y: 612, width: 28, height: 18, rx: 4, fill: "#2b2b60", stroke: "#7a76c8" }, gWG);   // actuator
+el("line", { x1: WG.x, y1: 630, x2: WG.x, y2: 645, stroke: "#7a76c8", "stroke-width": 3 }, gWG);
+el("circle", { cx: WG.x, cy: WG.y, r: 15, fill: "none", stroke: "#8a86c6", "stroke-width": 2 }, gWG);
+const wgDisc = el("line", { x1: WG.x, y1: WG.y - 13, x2: WG.x, y2: WG.y + 13, stroke: "#ffd23f", "stroke-width": 5, "stroke-linecap": "round" }, gWG);
+el("circle", { cx: WG.x, cy: WG.y, r: 3, fill: "#05050f" }, gWG);
+el("text", { x: 746, y: 702, class: "lbl" }, L.labels).textContent = "WASTEGATE";
+const wgText = el("text", { x: 838, y: 640, class: "lbl-sm" }, L.labels);
+
+// ---- tailpipe junction ---------------------------------------------------------------------------
+const gMix = hitGroup("mixer");
+el("rect", { x: 990, y: 636, width: 285, height: 40, fill: "transparent" }, gMix);
+el("rect", { class: "hl", x: 992, y: 638, width: 282, height: 36, rx: 8, fill: "none", stroke: "#ffd23f", "stroke-width": 2, "stroke-dasharray": "5 4" }, gMix);
+el("circle", { cx: 1010, cy: 655, r: 11, fill: "#2b2b60", stroke: "#7a76c8", "stroke-width": 1.5 }, gMix);
+el("text", { x: 1100, y: 700, class: "lbl" }, L.labels).textContent = "TAILPIPE → OVERBOARD";
+
+// ---- station markers ---------------------------------------------------------------------------
+const STATIONS = { "1": [1150, 300], "2": [818, 196], "3": [560, 100], "4": [676, 578], "5": [1010, 590],
+                   "6": [935, 655], "7": [1190, 655], "c_in": [732, 26], "c_out": [732, 206] };
+const STN = {}, STN_TXT = {};
+for (const k in STATIONS) {
+  const [x, y] = STATIONS[k];
+  const g = hitGroup("st" + k, L.stations);
+  g.classList.add("stn");
+  el("circle", { class: "hl", cx: x, cy: y, r: 22, fill: "none", stroke: "#ffd23f", "stroke-width": 3 }, g);
+  const ring = el("circle", { cx: x, cy: y, r: 14, fill: "#ffd23f", stroke: "#05050f", "stroke-width": 2, class: "tr" }, g);
+  const t = el("text", { x: x, y: y + 4.5, "text-anchor": "middle" }, g);
+  t.textContent = k === "c_in" ? "c" : k === "c_out" ? "c′" : k;
+  STN[k] = ring;
+  STN_TXT[k] = t;
+}
+// marker colour = gas temperature; the number switches to light text on dark (cold) fills
+function styleStation(k, T) {
+  const c = tRGB(T);
+  const light = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 120;
+  STN[k].style.fill = `rgb(${c[0]},${c[1]},${c[2]})`;
+  STN[k].style.stroke = light ? "#05050f" : "#ecebf8";
+  STN_TXT[k].style.fill = light ? "#05050f" : "#ffffff";
+}
+
+// ---- header and legend -----------------------------------------------------------------------------
+el("text", { x: 18, y: 26, class: "lbl", style: "fill:#ffd23f" }, L.labels).textContent = "TURBOCHARGED FLAT-SIX · TOP VIEW · SCHEMATIC";
+const hud = el("text", { x: 18, y: 44, class: "lbl-sm" }, L.labels);
+const lg = el("g", { transform: "translate(1060 60)" }, L.labels);
+const lgGrad = el("linearGradient", { id: "lgGrad", x1: "0", y1: "0", x2: "1", y2: "0" }, defs);
+STOPS.forEach(([p, c]) => el("stop", { offset: p, "stop-color": `rgb(${c[0]},${c[1]},${c[2]})` }, lgGrad));
+el("rect", { x: 0, y: 0, width: 200, height: 10, rx: 3, fill: "url(#lgGrad)" }, lg);
+[250, 400, 600, 900, 1200].forEach(Tk => {
+  const x = 200 * tFrac(Tk);
+  el("line", { x1: x, y1: 10, x2: x, y2: 15, stroke: "#a9a6c9" }, lg);
+  el("text", { x: x, y: 26, "text-anchor": "middle", class: "lbl-sm" }, lg).textContent = Tk;
+});
+el("text", { x: 0, y: -6, class: "lbl-sm" }, lg).textContent = "GAS TEMPERATURE [K] (log scale)";
+el("text", { x: 0, y: 44, class: "lbl-sm" }, lg).textContent = "each dot = the same mass of gas";
+el("text", { x: 0, y: 58, class: "lbl-sm" }, lg).textContent = "spacing ∝ 1/(ρ × pipe width)";
+el("text", { x: 0, y: 72, class: "lbl-sm" }, lg).textContent = "speed ∝ volume flow ÷ pipe width";
+el("text", { x: 0, y: 86, class: "lbl-sm" }, lg).textContent = "(not to time scale)";
+const statusText = el("text", { x: 18, y: 700, class: "lbl", style: "fill:#ff8c1a" }, L.labels);
+
+// click on empty space closes the card
+svg.addEventListener("click", () => { if (selected !== null) select(null, true); });
+
+// ======================================================================================
+// particles
+// ======================================================================================
+const K_SPEED = 5350;   // px/s per (kg/s) / (kg/m^3 * px)
+const K_SPACING = 320;  // px * kg/m^3 * px
+const PARTS = {};
+function buildParticles() {
+  for (const id in SEG) {
+    const [d, w] = SEG[id];
+    const path = el("path", { d: d, fill: "none", stroke: "none" }, L.particles);
+    const len = path.getTotalLength();
+    const lut = [];
+    for (let s = 0; s <= len; s += 2) { const p = path.getPointAtLength(s); lut.push([p.x, p.y]); }
+    const g = el("g", {}, L.particles);
+    PARTS[id] = { len, lut, w, g, dots: [], offset: Math.random() * 20, speed: 0, spacing: 1e9, colors: [], m: 0, alpha: 0 };
+  }
+}
+function pointAt(seg, s) {
+  const i = Math.min(seg.lut.length - 1, Math.max(0, Math.round(s / 2)));
+  return seg.lut[i];
+}
+function profileT(prof, f) {
+  if (!prof || !prof.length) return 288;
+  if (f <= prof[0][0]) return prof[0][1];
+  for (let i = 0; i < prof.length - 1; i++) {
+    const [f0, T0] = prof[i], [f1, T1] = prof[i + 1];
+    if (f <= f1) return T0 + (T1 - T0) * (f - f0) / Math.max(1e-9, f1 - f0);
+  }
+  return prof[prof.length - 1][1];
+}
+// Every dot carries the same mass: dots per second through a segment = speed / spacing
+// = (K_SPEED / K_SPACING) * m, the same constant times the mass flow in every segment.
+// To keep that true, spacing is never clipped from above, and when the fastest segment would
+// exceed MAX_SPEED all speeds are scaled by the same factor (only the time scale changes).
+const MAX_SPEED = 460;  // px/s
+function configureParticles(flows, running) {
+  let vmax = 0;
+  for (const id in PARTS) {
+    const f = flows[id];
+    if (running && f && f.m > 1e-6) vmax = Math.max(vmax, K_SPEED * f.m / (f.rho * PARTS[id].w));
+  }
+  const timeScale = vmax > MAX_SPEED ? MAX_SPEED / vmax : 1;
+  for (const id in PARTS) {
+    const seg = PARTS[id];
+    const f = flows[id] || { m: 0, rho: 1, prof: [[0, 288], [1, 288]] };
+    seg.m = running ? f.m : 0;
+    seg.speed = seg.m > 1e-6 ? timeScale * K_SPEED * seg.m / (f.rho * seg.w) : 0;
+    seg.spacing = Math.max(6, K_SPACING / (f.rho * seg.w));
+    const n = seg.m > 1e-6 ? Math.min(160, Math.ceil(seg.len / seg.spacing) + 1) : 0;
+    while (seg.dots.length < n) seg.dots.push(el("circle", { r: id.startsWith("run") || id.startsWith("stub") ? 2.0 : 2.6 }, seg.g));
+    seg.dots.forEach((c, i) => c.setAttribute("visibility", i < n ? "visible" : "hidden"));
+    seg.n = n;
+    seg.colors = [];
+    for (let k = 0; k <= 24; k++) seg.colors.push(tCol(profileT(f.prof, k / 24)));
+    seg.g.setAttribute("opacity", seg.m > 1e-6 ? 1 : 0);
+  }
+}
+function stepParticles(dt) {
+  for (const id in PARTS) {
+    const seg = PARTS[id];
+    if (!seg.n) continue;
+    seg.offset = (seg.offset + seg.speed * dt) % seg.spacing;
+    for (let i = 0; i < seg.n; i++) {
+      const s = seg.offset + i * seg.spacing;
+      const c = seg.dots[i];
+      if (s > seg.len) { c.setAttribute("visibility", "hidden"); continue; }
+      c.setAttribute("visibility", "visible");
+      const p = pointAt(seg, s);
+      c.setAttribute("cx", p[0]); c.setAttribute("cy", p[1]);
+      c.setAttribute("fill", seg.colors[Math.min(24, Math.round(24 * s / seg.len))]);
+    }
+  }
+}
+
+// ======================================================================================
+// state, update and animation
+// ======================================================================================
+let DATA = null;
+let crank = 0;          // crank angle within the 720 deg cycle
+let turboAngle = 0;
+let wgAngle = 90;       // displayed butterfly angle from the pipe axis (90 = closed)
+let selected = null;
+let lastT = performance.now();
+
+function update(data) {
+  DATA = data;
+  const st = data.stations;
+  const run = data.running;
+  configureParticles(data.flows, run);
+  for (const id in PIPE) {
+    const f = data.flows[id];
+    const Tm = f ? profileT(f.prof, 0.5) : st["1"].T;
+    PIPE[id].style.stroke = tCol(Tm, 0.55);
+  }
+  for (const k in STN) styleStation(k, st[k] ? st[k].T : 288);
+  // turbine inlet duct: hot exhaust when the turbine has flow, otherwise an empty (ghosted) duct
+  const tf = data.flows.turb;
+  turbDuct.style.stroke = tf && tf.m > 1e-6 ? tCol(st["4"].T, 0.55) : "#3a3470";
+  turbDuct.setAttribute("opacity", data.turbocharged ? 1 : 0.22);
+  turbDuctCore.setAttribute("opacity", data.turbocharged ? 1 : 0.22);
+  // components tinted by their gas temperature
+  compHousing.style.fill = tCol(0.5 * (st["1"].T + st["2"].T), 0.38);
+  compHousing.style.stroke = tCol(st["2"].T);
+  turbHousing.style.fill = tCol(st["4"].T, 0.45);
+  turbHousing.style.stroke = tCol(st["4"].T);
+  icCore.style.fill = tCol(0.5 * (st["2"].T + st["3"].T), 0.32);
+  icHdrR.style.fill = tCol(st["2"].T, 0.6);
+  icHdrL.style.fill = tCol(st["3"].T, 0.6);
+  const hot = Math.max(0, Math.min(1, (st["4"].T - 600) / 650));
+  turbGlow.style.opacity = run ? 0.15 + 0.85 * hot : 0;
+  glowHot.style.opacity = run ? 0.15 + 0.75 * hot : 0.05;
+  const cold = Math.max(0, Math.min(1, (300 - st["1"].T) / 80));
+  glowCold.style.opacity = 0.15 + 0.7 * cold;
+  for (const n in CYLS) CYLS[n].head.style.fill = run ? tCol(0.5 * (st["3"].T + st["4"].T), 0.55) : "#2a2a58";
+  icOff.setAttribute("opacity", data.intercooler_on ? 0 : 1);
+  const ghost = data.turbocharged ? 1 : 0.22;
+  [gComp, gTurb, gShaft, gIC, ramDuct].forEach(g => g.setAttribute("opacity", ghost));
+  hud.textContent = data.hud || "";
+  statusText.textContent = data.status_text || "";
+  statusText.style.fill = data.status_color || "#ff8c1a";
+  wgText.textContent = data.turbocharged ? `${Math.round(100 * data.wastegate)} % open` : "";
+  if (selected) renderCard(selected);
+  setFrameHeight();
+}
+
+function animate(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  if (DATA) {
+    const run = DATA.running;
+    // crank: 2500 rpm shown as ~1.1 rev/s (about 40x slower than real)
+    const revs = run ? (DATA.rpm / 2500) * 1.1 : 0;
+    crank = (crank + revs * 360 * dt) % 720;
+    for (const n in CYLS) {
+      const c = CYLS[n];
+      const psi = ((crank - 120 * FIRING_INDEX[n]) % 720 + 720) % 720;   // own cycle angle, 0 = firing TDC
+      const s = 0.5 * (1 - Math.cos(psi * Math.PI / 180));                // 0 TDC .. 1 BDC
+      const travel = 62;
+      const y = c.top ? c.by0 + 22 + s * travel : c.by1 - 22 - s * travel;
+      c.piston.setAttribute("transform", `translate(0 ${y})`);
+      c.rod.setAttribute("x1", c.cx); c.rod.setAttribute("y1", y + (c.top ? 10 : -10));
+      const throwX = c.cx + 10 * Math.sin(psi * Math.PI / 180);
+      c.rod.setAttribute("x2", throwX); c.rod.setAttribute("y2", c.top ? 338 : 382);
+      const glow = run && psi < 110 ? Math.exp(-psi / 35) : 0;
+      c.fire.setAttribute("opacity", glow.toFixed(3));
+    }
+    // direct-drive propeller: seen edge-on from above, the blade length follows cos(angle)
+    const k = Math.cos(crank * Math.PI / 180);
+    propBlade.setAttribute("transform", `translate(0 360) scale(1 ${k.toFixed(3)}) translate(0 -360)`);
+    propDisc.setAttribute("opacity", run ? Math.min(1, 0.4 + DATA.rpm / 2500) : 0.2);
+    // turbocharger: wheel speed shown proportional to shaft power
+    const tw = run && DATA.turbocharged ? 0.6 + 7.5 * Math.min(1.5, DATA.shaft_kW / 40) : 0;
+    turboAngle = (turboAngle + tw * 360 * dt) % 360;
+    compWheel.setAttribute("transform", `rotate(${turboAngle} ${C.x} ${C.y})`);
+    turbWheel.setAttribute("transform", `rotate(${-turboAngle} ${T.x} ${T.y})`);
+    shaftDash.setAttribute("stroke-dashoffset", (-turboAngle / 6).toFixed(2));
+    // butterfly: closed = across the pipe (90 deg), open = along the pipe (0 deg)
+    const target = 90 * (1 - (DATA.turbocharged ? DATA.wastegate : 1));
+    wgAngle += (target - wgAngle) * Math.min(1, dt * 4);
+    const a = wgAngle * Math.PI / 180;
+    wgDisc.setAttribute("x1", WG.x - 13 * Math.cos(a)); wgDisc.setAttribute("y1", WG.y - 13 * Math.sin(a));
+    wgDisc.setAttribute("x2", WG.x + 13 * Math.cos(a)); wgDisc.setAttribute("y2", WG.y + 13 * Math.sin(a));
+    // alarms pulse
+    const pulse = 0.5 + 0.5 * Math.sin(now / 160);
+    turbAlarm.setAttribute("opacity", DATA.alarms && DATA.alarms.tit ? pulse : 0);
+    stepParticles(dt);
+  }
+  requestAnimationFrame(animate);
+}
+
+// ======================================================================================
+// info card and tooltip
+// ======================================================================================
+const card = document.getElementById("card");
+const tip = document.getElementById("tip");
+function cardOpen() { return card.style.display === "block"; }
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+function renderCard(id) {
+  const info = DATA && DATA.info ? DATA.info[id] : null;
+  if (!info) { card.style.display = "none"; return; }
+  let h = `<span class="x" title="close">×</span><h3>${esc(info.title)}</h3>`;
+  if (info.subtitle) h += `<div class="sub">${esc(info.subtitle)}</div>`;
+  if (info.rows && info.rows.length) {
+    h += "<table>" + info.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("") + "</table>";
+  }
+  (info.eq || []).forEach(e => { h += `<div class="eq">${e}</div>`; });   // trusted markup from the Python model
+  if (info.note) h += `<div class="note">${esc(info.note)}</div>`;
+  card.innerHTML = h;
+  card.querySelector(".x").addEventListener("click", ev => { ev.stopPropagation(); select(null, true); });
+  card.style.display = "block";
+  positionCard(id);
+}
+function positionCard(id) {
+  const g = HITS[id];
+  if (!g) return;
+  const wrap = document.getElementById("wrap").getBoundingClientRect();
+  const b = g.getBoundingClientRect();
+  const cw = card.offsetWidth, ch = card.offsetHeight;
+  let x = b.right - wrap.left + 12;
+  if (x + cw > wrap.width - 6) x = b.left - wrap.left - cw - 12;
+  if (x < 6) x = Math.max(6, Math.min(wrap.width - cw - 6, b.left - wrap.left));
+  let y = b.top - wrap.top + b.height / 2 - ch / 2;
+  y = Math.max(6, Math.min(wrap.height - ch - 6, y));
+  card.style.left = x + "px"; card.style.top = y + "px";
+}
+function select(id, notify) {
+  if (selected && HITS[selected]) HITS[selected].classList.remove("sel");
+  selected = id;
+  if (id && HITS[id]) { HITS[id].classList.add("sel"); renderCard(id); } else { card.style.display = "none"; }
+  if (notify) sendSelection(id);
+}
+function showTip(id, ev) {
+  const info = DATA && DATA.info ? DATA.info[id] : null;
+  if (!info) return;
+  const wrap = document.getElementById("wrap").getBoundingClientRect();
+  tip.textContent = info.title + (info.tip ? " · " + info.tip : "");
+  tip.style.display = "block";
+  let x = ev.clientX - wrap.left + 14, y = ev.clientY - wrap.top + 14;
+  if (x + tip.offsetWidth > wrap.width - 4) x = ev.clientX - wrap.left - tip.offsetWidth - 10;
+  if (y + tip.offsetHeight > wrap.height - 4) y = ev.clientY - wrap.top - tip.offsetHeight - 10;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+// ======================================================================================
+// boot
+// ======================================================================================
+buildParticles();
+window.addEventListener("message", ev => {
+  const msg = ev.data;
+  if (!msg || msg.type !== "streamlit:render") return;
+  const args = msg.args || {};
+  if (args.data) {
+    const first = DATA === null;
+    update(args.data);
+    if (first && args.data.selected && HITS[args.data.selected]) select(args.data.selected, false);
+  }
+});
+window.addEventListener("resize", () => { setFrameHeight(); if (selected) positionCard(selected); });
+sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+requestAnimationFrame(animate);
+setTimeout(setFrameHeight, 50);
+</script>
+</body>
+</html>
